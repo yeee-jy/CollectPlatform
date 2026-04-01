@@ -15,15 +15,21 @@ find_package(Qt6 COMPONENTS Core WebSockets Quick Qml Graphs REQUIRED)
 find_package(HuskarUI REQUIRED)
 qt_standard_project_setup(REQUIRES 6.5)
 
-# ===== FFmpeg =====
-# ===== FFmpeg（vcpkg 模块模式）=====
-find_package(FFMPEG REQUIRED)
-set(FFMPEG_LIBS ${FFMPEG_LIBRARIES})
-list(APPEND FFMPEG_LIBS swscale swresample avdevice)
-
-# ===== librtmp（通过 pkg-config）=====
+# ===== FFmpeg + librtmp（统一走 pkg-config）=====
 find_package(PkgConfig REQUIRED)
+
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+    libavcodec
+    libavformat
+    libavutil
+    libswscale
+    libswresample
+    libavdevice
+)
+
 pkg_check_modules(librtmp REQUIRED IMPORTED_TARGET librtmp)
+
+set(FFMPEG_LIBS PkgConfig::FFMPEG)
 set(LIBRTMP_LIBS PkgConfig::librtmp)
 # ===== END =====
 
@@ -36,10 +42,7 @@ qt_add_resources(RESOURCES resources/resources.qrc)
 qt_add_executable(${PROJECT_NAME}
     ${CPP_FILES} ${RESOURCES}
 )
-target_include_directories(${PROJECT_NAME} PRIVATE ${FFMPEG_INCLUDE_DIRS})
-if (FFMPEG_LIBRARY_DIRS)
-    target_link_directories(${PROJECT_NAME} PRIVATE ${FFMPEG_LIBRARY_DIRS})
-endif()
+
 
 qt_policy(SET QTP0004 NEW)
 
