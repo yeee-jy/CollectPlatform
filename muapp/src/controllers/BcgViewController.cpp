@@ -24,20 +24,19 @@ void BcgViewWorker::pushData(const QJsonObject& data) {
     Q_ASSERT(thread() == QThread::currentThread());
 
     const QJsonArray heartWave = data.value("heart_waveform").toArray();
-    const QJsonArray respWave  = data.value("resp_waveform").toArray();
 
-    if (heartWave.isEmpty() || respWave.isEmpty()) {
-        qWarning() << "BCG waveform is empty.";
+    if (heartWave.isEmpty()) {
+        qWarning() << "BCG heart_waveform is empty.";
         return;
     }
 
-    const qsizetype frameCount = std::min(heartWave.size(), respWave.size());
+    const qsizetype frameCount = heartWave.size();
     const int sampleRate = data.value("sampling_rate").toInt(k_defaultSampleRate);
     const qint64 startTimestamp = data.value("start_timestamp").toVariant().toLongLong();
 
-    // 这两个值来自服务端
     const double heartRate = data.value("heart_rate").toDouble(-1.0);
-    const double respiratoryRate = data.value("respiratory_rate").toDouble(-1.0);
+    const double sbp = data.value("sbp").toDouble(-1.0);
+    const double dbp = data.value("dbp").toDouble(-1.0);
 
     if (sampleRate <= 0) {
         qWarning() << "Invalid BCG sampling_rate:" << sampleRate;
@@ -51,16 +50,16 @@ void BcgViewWorker::pushData(const QJsonObject& data) {
         counter += 1.0;
         if (counter >= ratio) {
             const double heart = heartWave.at(i).toDouble();
-            const double resp = respWave.at(i).toDouble();
             const qint64 timestamp = startTimestamp + static_cast<qint64>(1000.0 * i / sampleRate);
 
             m_queue.enqueue(BcgViewFrame(
                 timestamp,
                 heart,
-                resp,
-                heartRate,
-                respiratoryRate
+                sbp,
+                dbp,
+                heartRate
             ));
+
             counter -= ratio;
         }
     }

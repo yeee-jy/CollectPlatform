@@ -1,14 +1,12 @@
 #include "RppgViewController.h"
 
-#include <algorithm>
-
 #include <QtCore/QJsonArray>
 #include <QtCore/QDebug>
 #include <QtCore/QVariant>
 #include <QtCore/QThread>
 
 namespace {
-    constexpr int k_defaultSampleRate = 34; // rPPG 默认采样率
+    constexpr int k_defaultSampleRate = 30; // 新协议当前采样率 30Hz
     constexpr int k_renderRate = 30;        // 30 FPS
 }
 
@@ -23,20 +21,19 @@ void RppgViewWorker::pushData(const QJsonObject& data) {
     Q_ASSERT(thread() == QThread::currentThread());
 
     const QJsonArray heartWave = data.value("heart_waveform").toArray();
-    const QJsonArray respWave = data.value("resp_waveform").toArray();
 
-    if (heartWave.isEmpty() || respWave.isEmpty()) {
+    if (heartWave.isEmpty()) {
         m_queue.clear();
-        qDebug() << "rPPG waveform is empty, skip this packet.";
+        qDebug() << "rPPG heart_waveform is empty, skip this packet.";
         return;
     }
 
-    const qsizetype frameCount = std::min(heartWave.size(), respWave.size());
+    const qsizetype frameCount = heartWave.size();
     const int sampleRate = data.value("sampling_rate").toInt(k_defaultSampleRate);
     const qint64 startTimestamp = data.value("start_timestamp").toVariant().toLongLong();
 
     const double heartRate = data.value("heart_rate").toDouble(-1.0);
-    const double respiratoryRate = data.value("respiratory_rate").toDouble(-1.0);
+    const double spo2 = data.value("spo2").toDouble(-1.0);
 
     if (sampleRate <= 0) {
         qWarning() << "Invalid rPPG sampling_rate:" << sampleRate;
@@ -50,15 +47,14 @@ void RppgViewWorker::pushData(const QJsonObject& data) {
         counter += 1.0;
         if (counter >= ratio) {
             const double heart = heartWave.at(i).toDouble();
-            const double resp = respWave.at(i).toDouble();
             const qint64 timestamp = startTimestamp + static_cast<qint64>(1000.0 * i / sampleRate);
 
+            // spo2 是单个数值，不是数组；这里对当前包对应的时间片复用同一个 spo2 值
             m_queue.enqueue(RppgViewFrame(
                 timestamp,
                 heart,
-                resp,
-                heartRate,
-                respiratoryRate
+                spo2,
+                heartRate
             ));
             counter -= ratio;
         }

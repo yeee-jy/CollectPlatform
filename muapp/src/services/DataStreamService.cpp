@@ -233,8 +233,8 @@ void DataStreamService::handleTextMessage(const QString& text)
     bool isSummary     = obj["summary"].toBool(false);
 
     if (isSummary) {
-        qDebug() << "====== Summary Result Received ======";
-        qDebug().noquote() << "payload:" << QJsonDocument(obj).toJson(QJsonDocument::Compact);
+        // qDebug() << "====== Summary Result Received ======";
+        // qDebug().noquote() << "payload:" << QJsonDocument(obj).toJson(QJsonDocument::Compact);
         emit summaryReceived(obj);
         return;
     }
@@ -242,7 +242,7 @@ void DataStreamService::handleTextMessage(const QString& text)
     if (data_type == "bcg") {
         handleBcg(obj, student_id);
     }
-    else if (data_type == "mmwav") {
+    else if (data_type == "mmwave") {
         handleMmwav(obj, student_id);
     }
     else if (data_type == "rppg") {

@@ -7,7 +7,7 @@ Item {
     id: root
 
     property real currentHeartRate: -1
-    property real currentRespiratoryRate: -1
+    property real currentSpo2: -1
 
     Rectangle {
         id: background
@@ -18,7 +18,7 @@ Item {
         radius: 10
     }
 
-    RowLayout  {
+    RowLayout {
         anchors.fill: parent
         anchors.margins: 8
         spacing: 0
@@ -37,16 +37,21 @@ Item {
         }
 
         SingleLineChart {
-            id: respChart
+            id: spo2Chart
             marginLeft: -10
             marginRight: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            titleText: root.currentRespiratoryRate > 0
-                ? qsTr("rPPG 呼吸波形  %1 次/分").arg(Number(root.currentRespiratoryRate).toFixed(1))
-                : qsTr("rPPG 呼吸波形")
+            titleText: root.currentSpo2 > 0
+                ? qsTr("rPPG 血氧 SpO2  %1").arg(Number(root.currentSpo2).toFixed(1) + "%")
+                : qsTr("rPPG 血氧 SpO2")
             lineColor: "deepskyblue"
+
+            minY: 90
+            maxY: 100
+            minYRange: 5
+            yLabelFormat: "%.1f"
         }
     }
 
@@ -54,30 +59,30 @@ Item {
         if (!frame)
             return
 
-        if (frame.heartWavePoint)
+        if (frame.heartWavePoint && frame.heartWavePoint.x > 0)
             heartChart.append_point(frame.heartWavePoint)
 
-        if (frame.respWavePoint)
-            respChart.append_point(frame.respWavePoint)
+        if (frame.spo2Point && frame.spo2Point.x > 0)
+            spo2Chart.append_point(frame.spo2Point)
 
         const hr = Number(frame.heartRate)
         if (Number.isFinite(hr) && hr > 0) {
             currentHeartRate = hr
         }
 
-        const rr = Number(frame.respiratoryRate)
-        if (Number.isFinite(rr) && rr > 0) {
-            currentRespiratoryRate = rr
+        const spo2 = Number(frame.spo2)
+        if (Number.isFinite(spo2) && spo2 > 0) {
+            currentSpo2 = spo2
         }
     }
 
     function resetView() {
         if (heartChart.resetChart)
             heartChart.resetChart()
-        if (respChart.resetChart)
-            respChart.resetChart()
+        if (spo2Chart.resetChart)
+            spo2Chart.resetChart()
 
         currentHeartRate = -1
-        currentRespiratoryRate = -1
+        currentSpo2 = -1
     }
 }

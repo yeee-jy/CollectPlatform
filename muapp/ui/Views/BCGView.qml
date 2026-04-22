@@ -7,15 +7,25 @@ Item {
     id: root
 
     property real currentHeartRate: -1
-    property real currentRespiratoryRate: -1
+    property real currentSbp: -1
+    property real currentDbp: -1
 
     property string heartTitle: currentHeartRate > 0
-        ? qsTr("BCG 心率  %1 bpm").arg(Number(currentHeartRate).toFixed(1))
-        : qsTr("BCG 心率")
-
-    property string respTitle: currentRespiratoryRate > 0
-        ? qsTr("BCG 呼吸波  %1 次/分").arg(Number(currentRespiratoryRate).toFixed(1))
+        ? qsTr("BCG 呼吸波 %1 bpm").arg(Number(currentHeartRate).toFixed(1))
         : qsTr("BCG 呼吸波")
+
+    property string bpTitle: (currentSbp > 0 && currentDbp > 0)
+        ? "<div align='center'>"
+        + qsTr("BCG 血压")
+        + "<br/>"
+        + "<span style='font-size:8px;'>"
+        + qsTr("收缩压 %1 mmHg").arg(Number(currentSbp).toFixed(1))
+        + "</span>"
+        + "<span style='font-size:8px;'>"
+        + qsTr("舒张压 %1 mmHg").arg(Number(currentDbp).toFixed(1))
+        + "</span>"
+        + "</div>"
+        : qsTr("BCG 血压")
 
     Rectangle {
         anchors.fill: parent
@@ -30,22 +40,28 @@ Item {
     RowLayout {
         anchors.fill: parent
         anchors.margins: 8
-        spacing: 0
+        spacing: 8
 
         SingleLineChart {
             id: bcgHeartChart
+            marginLeft: -10
+            marginRight: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
+
             titleText: root.heartTitle
             lineColor: "red"
         }
 
-        SingleLineChart {
-            id: bcgRespChart
+        MultiLineChart {
+            id: bpChart
+            marginLeft: -10
             Layout.fillWidth: true
             Layout.fillHeight: true
-            titleText: root.respTitle
-            lineColor: "blue"
+
+            titleText: root.bpTitle
+            titleFormat: Text.RichText
+            lineNames: ["收缩压", "舒张压"]
         }
     }
 
@@ -54,30 +70,36 @@ Item {
             return
 
         const heartPoint = frame.heartWavePoint
-        const respPoint  = frame.respWavePoint
+        const sbpPoint = frame.sbpPoint
+        const dbpPoint = frame.dbpPoint
 
         if (heartPoint && heartPoint.x > 0) {
-            bcgHeartChart.append_data(heartPoint.x, heartPoint.y)
+            bcgHeartChart.append_point(heartPoint)
         }
 
-        if (respPoint && respPoint.x > 0) {
-            bcgRespChart.append_data(respPoint.x, respPoint.y)
+        if (sbpPoint && dbpPoint && sbpPoint.x > 0 && dbpPoint.x > 0) {
+            bpChart.append_point(sbpPoint, dbpPoint)
         }
 
         if (frame.heartRate !== undefined && frame.heartRate > 0) {
             currentHeartRate = frame.heartRate
         }
 
-        if (frame.respiratoryRate !== undefined && frame.respiratoryRate > 0) {
-            currentRespiratoryRate = frame.respiratoryRate
+        if (frame.sbp !== undefined && frame.sbp > 0) {
+            currentSbp = frame.sbp
+        }
+
+        if (frame.dbp !== undefined && frame.dbp > 0) {
+            currentDbp = frame.dbp
         }
     }
 
     function resetView() {
         bcgHeartChart.resetChart()
-        bcgRespChart.resetChart()
+        bpChart.resetChart()
 
         currentHeartRate = -1
-        currentRespiratoryRate = -1
+        currentSbp = -1
+        currentDbp = -1
     }
 }

@@ -37,7 +37,7 @@ static qint64 readStartTimestamp(const QJsonObject& data)
 
 static bool readOccupancy(const QJsonObject& data)
 {
-    const QJsonValue value = data.value("occupancy");
+    const QJsonValue value = data.value("is_human_present");
 
     if (value.isBool()) {
         return value.toBool();
@@ -79,8 +79,8 @@ void MmwavViewWorker::pushData(const QJsonObject& data, const QString& studentId
 
     const QJsonArray heartWave = data.value("heart_wave_filtered").toArray();
     const QJsonArray breathWave = data.value("breath_wave_filtered").toArray();
-    qDebug() << "heartWave =" << heartWave;
-    qDebug() << "breathWave =" << breathWave;
+    // qDebug() << "heartWave =" << heartWave;
+    // qDebug() << "breathWave =" << breathWave;
     const int frameCount = qMin(heartWave.size(), breathWave.size());
 
     const qint64 startTimestamp =

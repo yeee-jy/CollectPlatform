@@ -2,13 +2,12 @@
 
 RppgViewFrame::RppgViewFrame(const qint64 timestamp,
                              const double heartWave,
-                             const double respWave,
-                             const double heartRate,
-                             const double respiratoryRate)
+                             const double spo2,
+                             const double heartRate)
     : m_heartWavePoint{static_cast<qreal>(timestamp), static_cast<qreal>(heartWave)}
-, m_respWavePoint{static_cast<qreal>(timestamp), static_cast<qreal>(respWave)}
-, m_heartRate(heartRate)
-, m_respiratoryRate(respiratoryRate)
+    , m_spo2Point{static_cast<qreal>(timestamp), static_cast<qreal>(spo2)}
+    , m_heartRate(heartRate)
+    , m_spo2(spo2)
 {
 }
 
@@ -17,9 +16,9 @@ QPointF RppgViewFrame::heartWavePoint() const
     return m_heartWavePoint;
 }
 
-QPointF RppgViewFrame::respWavePoint() const
+QPointF RppgViewFrame::spo2Point() const
 {
-    return m_respWavePoint;
+    return m_spo2Point;
 }
 
 double RppgViewFrame::heartRate() const
@@ -27,17 +26,17 @@ double RppgViewFrame::heartRate() const
     return m_heartRate;
 }
 
-double RppgViewFrame::respiratoryRate() const
+double RppgViewFrame::spo2() const
 {
-    return m_respiratoryRate;
+    return m_spo2;
 }
 
 QVariantMap RppgViewFrame::toVariantMap() const
 {
     QVariantMap map;
     map.insert("heartWavePoint", QVariant::fromValue(m_heartWavePoint));
-    map.insert("respWavePoint", QVariant::fromValue(m_respWavePoint));
+    map.insert("spo2Point", QVariant::fromValue(m_spo2Point));
     map.insert("heartRate", m_heartRate);
-    map.insert("respiratoryRate", m_respiratoryRate);
+    map.insert("spo2", m_spo2);
     return map;
 }
