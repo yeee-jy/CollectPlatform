@@ -11,8 +11,7 @@ public:
 
     RppgViewFrame(qint64 timestamp,
                   double heartWave,
-                  double spo2,
-                  double heartRate);
+                  double spo2);
 
     QPointF heartWavePoint() const;
     QPointF spo2Point() const;

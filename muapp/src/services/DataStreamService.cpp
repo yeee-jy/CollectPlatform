@@ -1,16 +1,28 @@
 #include "DataStreamService.h"
 
+#include <QtCore/QDebug>
 #include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QLoggingCategory>
+#include <QtCore/QPointer>
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
+#include <QtCore/QVariant>
+#include <QtCore/QJsonArray>
 
 #include "model/serialize.h"
 #include "network/WebsocketMgr.h"
 
 namespace {
-    constexpr const char* kDataStreamKey = "datastream";
+    constexpr const char* kDataStreamKeyPrefix = "datastream";
     constexpr const char* kWebsocketUrl = "ws://localhost:8000/datastream/ws";
+
+    QString connectionKeyFor(const QObject* obj)
+    {
+        return QString("%1_%2")
+            .arg(kDataStreamKeyPrefix)
+            .arg(static_cast<qulonglong>(reinterpret_cast<quintptr>(obj)), 0, 16);
+    }
 }
 
 Q_LOGGING_CATEGORY(dsService, "Services.DataStreamService")
@@ -18,12 +30,16 @@ Q_LOGGING_CATEGORY(dsService, "Services.DataStreamService")
 DataStreamService::DataStreamService(QObject* parent) : QObject(parent) {
     m_emotion_model = new EmotionModel(this);
 }
+
 EmotionModel* DataStreamService::emotionModel() const {
     return m_emotion_model;
 }
+
 DataStreamService::~DataStreamService() {
-    if (MuWebsocketMgr.hasConnection(kDataStreamKey)) {
-        MuWebsocketMgr.removeConnection(kDataStreamKey);
+    const QString key = connectionKeyFor(this);
+
+    if (MuWebsocketMgr.hasConnection(key)) {
+        MuWebsocketMgr.removeConnection(key);
     }
 }
 
@@ -47,7 +63,8 @@ void DataStreamService::setSubStudentId(const QString& studentId) {
     m_subStudentId = studentId;
     emit subStudentIdChanged(studentId);
 
-    qDebug() << "subStudentId changed:" << oldStudentId << "->" << m_subStudentId;
+    qDebug() << "subStudentId changed:" << oldStudentId << "->" << m_subStudentId
+             << "connectionKey =" << connectionKeyFor(this);
 
     if (m_status == Online && !m_subStudentId.isEmpty()) {
         subscribe(m_subStudentId, m_subDataType);
@@ -67,23 +84,31 @@ void DataStreamService::setSubDataType(const DataType type) {
     m_subDataType = type;
     emit subDataTypeChanged(type);
 
+    qDebug() << "subDataType changed:" << QVariant::fromValue(oldType).toString()
+             << "->" << QVariant::fromValue(m_subDataType).toString()
+             << "connectionKey =" << connectionKeyFor(this);
+
     if (m_status == Online && !m_subStudentId.isEmpty()) {
         subscribe(m_subStudentId, m_subDataType);
     }
 }
+
 void DataStreamService::resubscribe() {
     if (m_status != Online) {
-        qDebug() << "Cannot resubscribe, websocket is offline.";
+        qDebug() << "Cannot resubscribe, websocket is offline."
+                 << "connectionKey =" << connectionKeyFor(this);
         return;
     }
 
     if (m_subStudentId.isEmpty()) {
-        qDebug() << "Cannot resubscribe, subStudentId is empty.";
+        qDebug() << "Cannot resubscribe, subStudentId is empty."
+                 << "connectionKey =" << connectionKeyFor(this);
         return;
     }
 
     subscribe(m_subStudentId, m_subDataType);
 }
+
 DataStreamService::Status DataStreamService::status() const {
     return m_status;
 }
@@ -93,42 +118,63 @@ int DataStreamService::connectTimes() const {
 }
 
 void DataStreamService::setStatus(const Status status) {
-    if (m_status == status)
+    if (m_status == status) {
         return;
+    }
+
     m_status = status;
     emit statusChanged(status);
 }
 
 void DataStreamService::setConnectTimes(const int times) {
-    if (m_connectTimes == times)
+    if (m_connectTimes == times) {
         return;
+    }
+
     m_connectTimes = times;
     emit connectTimesChanged(times);
 }
 
 void DataStreamService::start() {
-    if (!MuWebsocketMgr.hasConnection(kDataStreamKey)) {
-        MuWebsocketMgr.setReconnectParam({.maxAttempts = 0, .baseNumber = 1}); // infinite reconnect
-        MuWebsocketMgr.createConnection(kDataStreamKey, QUrl(kWebsocketUrl));
-        MuWebsocketMgr.open(kDataStreamKey);
-        attachClientSignals(kDataStreamKey);
-    }
-}
+    const QString key = connectionKeyFor(this);
 
-void DataStreamService::subscribe(const QString& studentId, const DataType type) {
-    if (m_status == Offline) {
-        qCDebug(dsService) << "Cannot subscribe, WebSocket is not connected.";
+    if (MuWebsocketMgr.hasConnection(key)) {
+        // qDebug() << "WebSocket already exists, key =" << key;
         return;
     }
 
-    QString typeStr = QVariant::fromValue(type).toString().toLower();
-    qCDebug(dsService) << "发送订阅请求：学生ID=" << studentId << "，类型=" << typeStr;
+    MuWebsocketMgr.setReconnectParam({.maxAttempts = 0, .baseNumber = 1}); // infinite reconnect
+    MuWebsocketMgr.createConnection(key, QUrl(kWebsocketUrl));
 
-    MuWebsocketMgr.sendJson(kDataStreamKey, {
+    attachClientSignals(key);
+
+    MuWebsocketMgr.open(key);
+
+    // qDebug() << "DataStreamService started, key =" << key
+    //          << "url =" << kWebsocketUrl;
+}
+
+void DataStreamService::subscribe(const QString& studentId, const DataType type) {
+    const QString key = connectionKeyFor(this);
+
+    if (m_status == Offline) {
+        // qCDebug(dsService) << "Cannot subscribe, WebSocket is not connected."
+        //                    << "key =" << key
+        //                    << "studentId =" << studentId;
+        return;
+    }
+
+    const QString typeStr = QVariant::fromValue(type).toString().toLower();
+
+    qCDebug(dsService) << "发送订阅请求：连接=" << key
+                       << "学生ID=" << studentId
+                       << "类型=" << typeStr;
+
+    MuWebsocketMgr.sendJson(key, {
         {"msg_type", "subscribe"},
         {
             "subscriptions", QJsonObject{
-                {studentId, QVariant::fromValue(type).toString().toLower()}
+                {studentId, typeStr}
             }
         }
     });
@@ -136,95 +182,221 @@ void DataStreamService::subscribe(const QString& studentId, const DataType type)
 
 void DataStreamService::attachClientSignals(const QString& key) {
     const QPointer<WebsocketClient> client = MuWebsocketMgr.client(key);
-    connect(client, &WebsocketClient::textReceived, this, &DataStreamService::handleTextMessage);
-    connect(client, &WebsocketClient::binaryReceived, this, &DataStreamService::handleBinaryMessage);
 
-    connect(client, &WebsocketClient::statusChanged, this, [this](const WebsocketClient::Status status) {
+    if (!client) {
+        qCDebug(dsService) << "WebSocket client is null, key =" << key;
+        return;
+    }
+
+    connect(client, &WebsocketClient::textReceived,
+            this, &DataStreamService::handleTextMessage);
+
+    connect(client, &WebsocketClient::binaryReceived,
+            this, &DataStreamService::handleBinaryMessage);
+
+    connect(client, &WebsocketClient::statusChanged,
+            this,
+            [this, key](const WebsocketClient::Status status) {
         switch (status) {
             case WebsocketClient::Closed:
             case WebsocketClient::Closing: {
+                qDebug() << "WebSocket offline, key =" << key;
                 setStatus(Offline);
                 break;
             }
+
             case WebsocketClient::Open: {
+                qDebug() << "WebSocket online, key =" << key
+                         << "subStudentId =" << m_subStudentId;
+
                 setStatus(Online);
-                if (!m_subStudentId.isEmpty())
-                    // todo: change subscription when studentId or dataType changed at runtime
+
+                if (!m_subStudentId.isEmpty()) {
                     subscribe(m_subStudentId, m_subDataType);
+                }
+
                 break;
             }
+
             default: {
+                qDebug() << "WebSocket connecting, key =" << key;
                 setStatus(Connecting);
                 break;
             }
         }
     });
-    connect(client, &WebsocketClient::reconnectAttemptsChanged, this, &DataStreamService::setConnectTimes);
-    connect(client, &WebsocketClient::errorOccurred, this,
-        [](const QAbstractSocket::SocketError error, const QString& errorString) {
-            qCDebug(dsService).noquote() << QString("WebSocket error occurred: %1 - %2").arg(error).arg(errorString);
-        });
+
+    connect(client, &WebsocketClient::reconnectAttemptsChanged,
+            this, &DataStreamService::setConnectTimes);
+
+    connect(client, &WebsocketClient::errorOccurred,
+            this,
+            [key](const QAbstractSocket::SocketError error, const QString& errorString) {
+        qCDebug(dsService).noquote()
+            << QString("WebSocket error occurred, key=%1, error=%2, message=%3")
+                  .arg(key)
+                  .arg(error)
+                  .arg(errorString);
+    });
 }
+
 void DataStreamService::handleBcg(const QJsonObject& obj, const QString& student_id)
 {
-    // qDebug() << "====== BCG Received ======";
-    //
-    // QJsonArray heart_wave = obj["heart_waveform"].toArray();
-    // QJsonArray resp_wave  = obj["resp_waveform"].toArray();
-    //
-    // qDebug() << "heart_wave size:" << heart_wave.size();
-    // qDebug() << "resp_wave size:" << resp_wave.size();
+    QJsonArray heartWave = obj["heart_waveform"].toArray();
+
+    // qDebug() << "====== BCG Received ======"
+    //          << "connectionKey =" << connectionKeyFor(this)
+    //          << "student_id =" << student_id
+    //          << "heart_waveform size =" << heartWave.size();
 
     emit bcgReceived(obj, student_id);
 }
+
 void DataStreamService::handleMmwav(const QJsonObject& obj, const QString& student_id)
 {
-    // qDebug() << "====== mmWav Received ======";
-    //
-    // QJsonArray heart_wave = obj["heart_wave_filtered"].toArray();
-    // QJsonArray breath_wave = obj["breath_wave_filtered"].toArray();
-    //
-    // qDebug() << "heart_wave_filtered size:" << heart_wave.size();
-    // qDebug() << "breath_wave_filtered size:" << breath_wave.size();
+    QJsonArray heartWave = obj["heart_wave_filtered"].toArray();
+    QJsonArray breathWave = obj["breath_wave_filtered"].toArray();
+
+    // qDebug() << "====== MMWAV Received ======"
+    //          << "connectionKey =" << connectionKeyFor(this)
+    //          << "student_id =" << student_id
+    //          << "heart_wave_filtered size =" << heartWave.size()
+    //          << "breath_wave_filtered size =" << breathWave.size();
 
     emit mmwavReceived(obj, student_id);
 }
+
 void DataStreamService::handleRppg(const QJsonObject& obj, const QString& student_id)
 {
-    // qDebug() << "====== rPPG Received ======";
+    QJsonArray heartWave = obj["heart_waveform"].toArray();
     //
-    // QJsonArray heart_wave = obj["heart_waveform"].toArray();
-    // QJsonArray resp_wave  = obj["resp_waveform"].toArray();
-
-    // qDebug() << "heart_waveform size:" << heart_wave.size();
-    // qDebug() << "resp_waveform size:" << resp_wave.size();
-    // qDebug() << "face_detected:" << obj["face_detected"].toBool();
-    // qDebug() << "heart_rate:" << obj["heart_rate"].toVariant();
-    // qDebug() << "respiratory_rate:" << obj["respiratory_rate"].toVariant();
-    // qDebug() << "stress_state:" << obj["stress_state"].toString();
+    // qDebug() << "====== RPPG Received ======"
+    //          << "connectionKey =" << connectionKeyFor(this)
+    //          << "student_id =" << student_id
+    //          << "heart_waveform size =" << heartWave.size();
 
     emit rppgReceived(obj, student_id);
 }
+
 void DataStreamService::handleWristband(const QJsonObject& obj, const QString& student_id)
 {
-    // qDebug() << "====== Wristband Received ======";
-    // qDebug().noquote() << "payload:" << QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    QJsonObject fixedObj = obj;
 
-    // 后面教师端可以从 obj 里直接取：
-    // obj["ppg_filtered"].toArray()
-    // obj["accel_x"].toArray()
-    // obj["accel_y"].toArray()
-    // obj["accel_z"].toArray()
-    // obj["time_intervals"].toArray()
+    // =========================================================
+    // 1. 兼容旧前端 WristbandPacket::fromJsonObject()
+    // 旧前端需要字段：
+    //   ppg
+    //   pulseWaveDatas
+    //   gsrs
+    //   accDatas
+    // =========================================================
 
-    emit wristbandJsonReceived(obj, student_id);
+    // heart_rate -> ppg
+    if (!fixedObj.contains("ppg")) {
+        fixedObj["ppg"] = fixedObj["heart_rate"].toDouble();
+    }
+
+    // raw_calib_data -> pulseWaveDatas
+    // 后端格式：
+    //   raw_calib_data: [[raw, filtered], ...]
+    // 前端需要：
+    //   pulseWaveDatas: [{"rawVal": raw, "filtedVal": filtered}, ...]
+    if (!fixedObj.contains("pulseWaveDatas")) {
+        QJsonArray pulseWaveDatas;
+        const QJsonArray rawCalibData = fixedObj["raw_calib_data"].toArray();
+
+        for (const QJsonValue& v : rawCalibData) {
+            const QJsonArray item = v.toArray();
+            if (item.size() < 2) {
+                continue;
+            }
+
+            QJsonObject wave;
+            wave["rawVal"] = item.at(0).toDouble();
+            wave["filtedVal"] = item.at(1).toDouble();
+
+            pulseWaveDatas.append(wave);
+        }
+
+        fixedObj["pulseWaveDatas"] = pulseWaveDatas;
+    }
+
+    // gsr -> gsrs
+    // 后端格式：
+    //   gsr: [0.0061, 0.0061, ...]
+    // 前端需要：
+    //   gsrs: [0.0061, 0.0061, ...]
+    if (!fixedObj.contains("gsrs")) {
+        fixedObj["gsrs"] = fixedObj["gsr"].toArray();
+    }
+
+    // sensor_data -> accDatas
+    // 后端格式：
+    //   sensor_data: [[x, y, z], ...]
+    // 前端需要：
+    //   accDatas: [{"x": x, "y": y, "z": z}, ...]
+    if (!fixedObj.contains("accDatas")) {
+        QJsonArray accDatas;
+        const QJsonArray sensorData = fixedObj["sensor_data"].toArray();
+
+        for (const QJsonValue& v : sensorData) {
+            const QJsonArray item = v.toArray();
+            if (item.size() < 3) {
+                continue;
+            }
+
+            QJsonObject acc;
+            acc["x"] = item.at(0).toDouble();
+            acc["y"] = item.at(1).toDouble();
+            acc["z"] = item.at(2).toDouble();
+
+            accDatas.append(acc);
+        }
+
+        fixedObj["accDatas"] = accDatas;
+    }
+
+    // 如果后端 student_id 是 unknown，这里用订阅学生 ID 修正一下
+    // 避免后续 BandViewController 根据 student_id 判断时对不上
+    if (fixedObj["student_id"].toString().isEmpty()
+        || fixedObj["student_id"].toString() == "unknown") {
+        fixedObj["student_id"] = student_id.isEmpty() ? m_subStudentId : student_id;
+    }
+
+    // =========================================================
+    // 2. 调试输出，确认前端已经拿到有效数据
+    // =========================================================
+
+    const QJsonArray pulseWaveDatas = fixedObj["pulseWaveDatas"].toArray();
+    const QJsonArray gsrs = fixedObj["gsrs"].toArray();
+    const QJsonArray accDatas = fixedObj["accDatas"].toArray();
+
+    // qDebug() << "====== Wristband Received ======"
+    //          << "connectionKey =" << connectionKeyFor(this)
+    //          << "student_id =" << fixedObj["student_id"].toString()
+    //          << "heart_rate =" << fixedObj["ppg"].toDouble()
+    //          << "pulseWaveDatas size =" << pulseWaveDatas.size()
+    //          << "gsrs size =" << gsrs.size()
+    //          << "accDatas size =" << accDatas.size()
+    //          << "keys =" << fixedObj.keys();
+
+    // =========================================================
+    // 3. 发给 QML / BandViewController
+    // =========================================================
+
+    emit wristbandJsonReceived(fixedObj, fixedObj["student_id"].toString());
 }
+
 void DataStreamService::handleTextMessage(const QString& text)
 {
     const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8());
 
-    if (!doc.isObject())
+    if (!doc.isObject()) {
+        qDebug() << "DataStreamService received non-object JSON."
+                 << "connectionKey =" << connectionKeyFor(this)
+                 << "text =" << text.left(200);
         return;
+    }
 
     QJsonObject obj = doc.object();
 
@@ -233,8 +405,11 @@ void DataStreamService::handleTextMessage(const QString& text)
     bool isSummary     = obj["summary"].toBool(false);
 
     if (isSummary) {
-        // qDebug() << "====== Summary Result Received ======";
-        // qDebug().noquote() << "payload:" << QJsonDocument(obj).toJson(QJsonDocument::Compact);
+        // qDebug() << "====== Summary Result Received ======"
+        //          << "connectionKey =" << connectionKeyFor(this)
+        //          << "student_id =" << student_id
+        //          << "data_type =" << data_type;
+
         emit summaryReceived(obj);
         return;
     }
@@ -251,6 +426,11 @@ void DataStreamService::handleTextMessage(const QString& text)
     else if (data_type == "wristband") {
         handleWristband(obj, student_id);
     }
+    else {
+    //     qDebug() << "Unknown text data_type:"
+    //              << data_type
+    //              << "connectionKey =" << connectionKeyFor(this);
+    }
 }
 
 void DataStreamService::handleBinaryMessage(const QByteArray& data) {
@@ -261,16 +441,19 @@ void DataStreamService::handleBinaryMessage(const QByteArray& data) {
         if (!msg_map.contains("student_id")) {
             throw std::runtime_error("student_id field missing");
         }
+
         auto student_id = msg_map["student_id"].as<QString>();
 
         if (!msg_map.contains("data_type")) {
             throw std::runtime_error("data_type field missing");
         }
+
         auto data_type = msg_map["data_type"].as<QString>();
 
         if (!msg_map.contains("data")) {
             throw std::runtime_error("data field missing");
         }
+
         auto data_obj = msg_map["data"];
 
         if (data_type == "eeg") {
@@ -281,18 +464,28 @@ void DataStreamService::handleBinaryMessage(const QByteArray& data) {
             auto emotion_map = data_obj.as<std::map<std::string, msgpack::object>>();
 
             int pred_class = emotion_map["pred_class"].as<int>();
-            QString pred_name = QString::fromStdString(emotion_map["pred_name"].as<std::string>());
+            QString pred_name = QString::fromStdString(
+                emotion_map["pred_name"].as<std::string>()
+            );
+
+            Q_UNUSED(pred_class);
 
             qDebug().noquote() << QString(
                 "====== Wristband Emotion Received ======\n"
-                "student_id: %1\n"
+                "connectionKey: %1\n"
+                "student_id: %2\n"
                 "pred_name: %3"
-            ).arg(student_id)
-             .arg(pred_name);
+            )
+            .arg(connectionKeyFor(this))
+            .arg(student_id)
+            .arg(pred_name);
 
-            QMetaObject::invokeMethod(m_emotion_model, "updateEmotionData",
-                                      Qt::QueuedConnection,
-                                      Q_ARG(QString, pred_name));
+            QMetaObject::invokeMethod(
+                m_emotion_model,
+                "updateEmotionData",
+                Qt::QueuedConnection,
+                Q_ARG(QString, pred_name)
+            );
         }
         else {
             throw std::runtime_error("unknown data_type: " + data_type.toStdString());

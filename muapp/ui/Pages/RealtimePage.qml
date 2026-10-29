@@ -7,20 +7,104 @@ MuPage {
     title: "实时采集"
     titleIconSource: HusIcon.DotChartOutlined
 
-    property bool summarySelected: false
-    property string summaryStudentId: "__summary__"
+    // =========================================================
+    // 在线状态：根据 __summary__ 订阅判断
+    // =========================================================
 
-    // todo: replace with real model
-    property var stuModel: [
-        { "studentId": "10001", "name": "Student 1", "status": "在线" },
-        { "studentId": "10002", "name": "Student 2", "status": "在线" },
-        { "studentId": "10003", "name": "Student 3", "status": "在线" },
-        { "studentId": "10004", "name": "Student 4", "status": "在线" },
-        { "studentId": "10005", "name": "Student 5", "status": "在线" },
-        { "studentId": "10006", "name": "Student 6", "status": "在线" },
-        { "studentId": "10007", "name": "Student 7", "status": "在线" },
-        { "studentId": "10008", "name": "Student 8", "status": "在线" },
-    ]
+    // 超过多少毫秒没收到该学生的 summary，就认为离线
+    property int onlineTimeoutMs: 5000
+
+    // 每个学生最后一次收到 summary 的时间
+    property var lastSummaryTimeMap: ({})
+
+    ListModel {
+        id: stuModel
+
+        ListElement { studentId: "10001"; name: "Student 1"; status: "离线" }
+        ListElement { studentId: "10002"; name: "Student 2"; status: "离线" }
+        ListElement { studentId: "10003"; name: "Student 3"; status: "离线" }
+        ListElement { studentId: "10004"; name: "Student 4"; status: "离线" }
+        ListElement { studentId: "10005"; name: "Student 5"; status: "离线" }
+        ListElement { studentId: "10006"; name: "Student 6"; status: "离线" }
+        ListElement { studentId: "10007"; name: "Student 7"; status: "离线" }
+        ListElement { studentId: "10008"; name: "Student 8"; status: "离线" }
+    }
+
+    function nowMs() {
+        return Date.now()
+    }
+
+    function findStudentIndex(studentId) {
+        var sid = String(studentId)
+
+        for (var i = 0; i < stuModel.count; ++i) {
+            if (stuModel.get(i).studentId === sid)
+                return i
+        }
+
+        return -1
+    }
+
+    function setStudentStatus(studentId, status) {
+        var idx = findStudentIndex(studentId)
+        if (idx < 0)
+            return
+
+        if (stuModel.get(idx).status !== status)
+            stuModel.setProperty(idx, "status", status)
+    }
+
+    function markStudentSummaryAlive(studentId) {
+        if (studentId === undefined || studentId === null)
+            return
+
+        var sid = String(studentId)
+
+        if (sid === "" || sid === "unknown" || sid === "__summary__")
+            return
+
+        if (findStudentIndex(sid) < 0)
+            return
+
+        lastSummaryTimeMap[sid] = nowMs()
+        setStudentStatus(sid, "在线")
+    }
+
+    function refreshStudentOnlineStatus() {
+        var now = nowMs()
+
+        for (var i = 0; i < stuModel.count; ++i) {
+            var sid = stuModel.get(i).studentId
+            var lastTime = lastSummaryTimeMap[sid]
+
+            if (summaryOnlineService.status !== DataStreamService.Online) {
+                stuModel.setProperty(i, "status", "离线")
+                continue
+            }
+
+            if (lastTime === undefined || lastTime === null) {
+                stuModel.setProperty(i, "status", "离线")
+                continue
+            }
+
+            if (now - lastTime > onlineTimeoutMs) {
+                stuModel.setProperty(i, "status", "离线")
+            } else {
+                stuModel.setProperty(i, "status", "在线")
+            }
+        }
+    }
+
+    Timer {
+        id: onlineRefreshTimer
+        interval: 1000
+        repeat: true
+        running: true
+
+        onTriggered: {
+            refreshStudentOnlineStatus()
+        }
+    }
 
     function resetMonitorViews() {
         bcgViewController.reset()
@@ -30,88 +114,31 @@ MuPage {
     }
 
     function selectStudent(studentId, index) {
-        summarySelected = false
         listView.currentIndex = index
         resetMonitorViews()
-        service.subStudentId = studentId
-    }
 
-    function selectSummary() {
-        summarySelected = true
-        listView.currentIndex = -1
-        resetMonitorViews()
-        summaryController.reset()
-        service.subStudentId = summaryStudentId
+        // 这里只控制右侧实时图表，仍然是单人订阅
+        monitorService.subStudentId = studentId
     }
 
     ListView {
         id: listView
         anchors.left: parent.left
         anchors.top: parent.top
-        anchors.bottom: summaryEntry.top
+        anchors.bottom: statusBar.top
         width: 150
 
         model: stuModel
         delegate: stuDelegate
+
         highlight: Rectangle {
             radius: 10
             color: "lightsteelblue"
         }
+
         highlightMoveDuration: HusTheme.animationEnabled ? HusTheme.Primary.durationFast : 0
         focus: true
         clip: true
-    }
-
-    Rectangle {
-        id: summaryEntry
-        anchors.left: listView.left
-        anchors.right: listView.right
-        anchors.bottom: statusBar.top
-        anchors.bottomMargin: 8
-        height: 46
-        radius: 10
-        border.color: "#d9d9d9"
-
-        color: {
-            if (summarySelected) return "#595959"
-            if (summaryMouse.pressed) return "#4a4a4a"
-            if (summaryMouse.containsMouse) return "#737373"
-            return "#f3f3f3"
-        }
-
-        Behavior on color {
-            ColorAnimation { duration: 120 }
-        }
-
-        Row {
-            anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            spacing: 8
-
-            HusAvatar {
-                anchors.verticalCenter: parent.verticalCenter
-                size: 28
-                iconSource: HusIcon.AppstoreOutlined
-            }
-
-            HusText {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "结果展示"
-                font.bold: true
-                color: summarySelected || summaryMouse.containsMouse ? "white" : "#262626"
-            }
-        }
-
-        MouseArea {
-            id: summaryMouse
-            anchors.fill: parent
-            hoverEnabled: true
-
-            onClicked: {
-                selectSummary()
-            }
-        }
     }
 
     Component {
@@ -119,7 +146,10 @@ MuPage {
 
         Item {
             id: stuItem
-            required property var modelData
+
+            required property string studentId
+            required property string name
+            required property string status
             required property int index
 
             property int contentHeight: 30
@@ -144,7 +174,7 @@ MuPage {
                     anchors.verticalCenter: parent.verticalCenter
 
                     HusText {
-                        text: modelData.name
+                        text: stuItem.name
                         font.bold: true
                     }
 
@@ -155,13 +185,13 @@ MuPage {
                             width: stuStatusText.height / 2
                             height: stuStatusText.height / 2
                             radius: width / 2
-                            color: modelData.status === "在线" ? "green" : "gray"
+                            color: stuItem.status === "在线" ? "green" : "gray"
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
                         HusText {
                             id: stuStatusText
-                            text: modelData.status
+                            text: stuItem.status
                         }
                     }
                 }
@@ -169,8 +199,9 @@ MuPage {
 
             MouseArea {
                 anchors.fill: parent
+
                 onClicked: {
-                    selectStudent(modelData.studentId, index)
+                    selectStudent(stuItem.studentId, stuItem.index)
                 }
             }
         }
@@ -181,18 +212,20 @@ MuPage {
         anchors.left: listView.left
         anchors.right: listView.right
         anchors.bottom: parent.bottom
+        height: 36
 
         HusSpin {
             Layout.alignment: Qt.AlignVCenter
-            spinning: service.status === DataStreamService.Connecting
+            spinning: monitorService.status === DataStreamService.Connecting
             sizeHint: "small"
         }
 
         HusText {
             id: statusText
             Layout.alignment: Qt.AlignVCenter
+
             text: {
-                switch (service.status) {
+                switch (monitorService.status) {
                     case DataStreamService.Offline:
                         return "服务已断开"
                     case DataStreamService.Online:
@@ -200,13 +233,13 @@ MuPage {
                     case DataStreamService.Connecting:
                         return "服务已断开，连接中..."
                 }
+                return ""
             }
         }
     }
 
     Item {
         id: monitorPanel
-        visible: !summarySelected
         anchors.left: listView.right
         anchors.top: parent.top
         anchors.right: parent.right
@@ -344,7 +377,7 @@ MuPage {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.leftMargin: 12
-                            text: "MMWAV"
+                            text: "MMWAVE"
                             font.bold: true
                         }
 
@@ -419,18 +452,6 @@ MuPage {
         }
     }
 
-    SummaryView {
-        id: summaryPanel
-        visible: summarySelected
-        anchors.left: listView.right
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 10
-
-        controller: summaryController
-    }
-
     BandViewController {
         id: bandViewController
 
@@ -478,17 +499,18 @@ MuPage {
             viewrPPG.resetView()
         }
     }
-    SummaryController {
-        id: summaryController
-        dataStreamService: service
-    }
 
+    // =========================================================
+    // 右侧实时图表服务：单人订阅
+    // 只负责当前点击学生的图表显示
+    // 不用它判断左侧在线状态
+    // =========================================================
     DataStreamService {
-        id: service
-        subStudentId: "10001" // todo: replace with real student id
+        id: monitorService
+        subStudentId: "10001"
 
         onWristbandJsonReceived: (data, studentId) => {
-            bandViewController.pushJsonData(data,studentId)
+            bandViewController.pushJsonData(data, studentId)
         }
 
         onBcgReceived: (data, studentId) => {
@@ -517,9 +539,40 @@ MuPage {
         }
     }
 
-    Component.onCompleted: {
-        if (stuModel.length > 0) {
-            selectStudent(stuModel[0].studentId, 0)
+    // =========================================================
+    // 在线状态服务：汇总订阅
+    // 只负责判断谁在线
+    // 不负责右侧图表
+    // =========================================================
+    DataStreamService {
+        id: summaryOnlineService
+        subStudentId: "__summary__"
+
+        // 如果你的 DataStreamService 支持枚举 All，可以打开这一行：
+        // subDataType: DataStreamService.All
+
+        onSummaryReceived: (data) => {
+            var sid = data.student_id
+
+            // console.log(
+            //     "[OnlineSummary]",
+            //     "student_id=", sid,
+            //     "data_type=", data.data_type
+            // )
+
+            markStudentSummaryAlive(sid)
         }
+
+        onStatusChanged: {
+            refreshStudentOnlineStatus()
+        }
+    }
+
+    Component.onCompleted: {
+        if (stuModel.count > 0) {
+            selectStudent(stuModel.get(0).studentId, 0)
+        }
+
+        refreshStudentOnlineStatus()
     }
 }

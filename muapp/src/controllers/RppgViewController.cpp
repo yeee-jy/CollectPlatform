@@ -32,7 +32,7 @@ void RppgViewWorker::pushData(const QJsonObject& data) {
     const int sampleRate = data.value("sampling_rate").toInt(k_defaultSampleRate);
     const qint64 startTimestamp = data.value("start_timestamp").toVariant().toLongLong();
 
-    const double heartRate = data.value("heart_rate").toDouble(-1.0);
+    // const double heartRate = data.value("heart_rate").toDouble(-1.0);
     const double spo2 = data.value("spo2").toDouble(-1.0);
 
     if (sampleRate <= 0) {
@@ -53,8 +53,7 @@ void RppgViewWorker::pushData(const QJsonObject& data) {
             m_queue.enqueue(RppgViewFrame(
                 timestamp,
                 heart,
-                spo2,
-                heartRate
+                spo2
             ));
             counter -= ratio;
         }

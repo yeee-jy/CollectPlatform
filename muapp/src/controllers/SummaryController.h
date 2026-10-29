@@ -126,6 +126,8 @@ private:
     void initDefaultEmotionData();
     void initDefaultCognitionData();
 
+    void resetIbiMetrics();
+
     int findStudentIndex(const QString& studentId) const;
     int findEmotionIndex(const QString& studentId) const;
     int findCognitionIndex(const QString& studentId) const;
@@ -136,6 +138,7 @@ private:
 
     void updateIbiFrame(const QJsonObject& obj);
     void recomputeIbiMetrics(qint64 targetRefEndTs);
+    int countEligibleStudentsForRef(qint64 refEndTs) const;
 
     bool isFrameValidForSync(const IbiFrame& frame) const;
     bool findNearestFrameForRef(const QList<IbiFrame>& history,
@@ -184,6 +187,6 @@ private:
     double m_participation = 0.0;
     int m_validStudentCount = 0;
 
-    // 只有当有效人数达到该阈值时，才计算 IBI 的几个矩阵
-    int m_minStudentsForIbiMatrix = 8;
+    // 只有当有效人数达到该阈值时，才触发任何 IBI 指标计算
+    int m_minStudentsForIbiMatrix = 2;
 };

@@ -2,11 +2,9 @@
 
 RppgViewFrame::RppgViewFrame(const qint64 timestamp,
                              const double heartWave,
-                             const double spo2,
-                             const double heartRate)
+                             const double spo2)
     : m_heartWavePoint{static_cast<qreal>(timestamp), static_cast<qreal>(heartWave)}
     , m_spo2Point{static_cast<qreal>(timestamp), static_cast<qreal>(spo2)}
-    , m_heartRate(heartRate)
     , m_spo2(spo2)
 {
 }

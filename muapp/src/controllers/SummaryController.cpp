@@ -1,14 +1,18 @@
 #include "SummaryController.h"
+
 #include <QDateTime>
+#include <QJsonArray>
+#include <QtMath>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace {
 constexpr int kTotalStudents = 8;
 constexpr int kMinIbiValidCount = 8;
 
-// 最新文档方案：按 ibi_window_end_timestamp 对齐，默认容忍 ±500 ms
-constexpr qint64 kIbiAlignToleranceMs = 500;
-
-// 课堂版最终方案：默认时滞搜索范围 ±2 秒
+// 默认时滞搜索范围 ±2 秒
 constexpr int kDefaultLag = 2;
 constexpr int kMaxPairwiseLag = 2;
 
@@ -16,6 +20,41 @@ constexpr int kMaxPairwiseLag = 2;
 constexpr qint64 kIbiHistoryKeepMs = 3 * 60 * 1000;
 
 constexpr double kPi = 3.14159265358979323846;
+
+// 保留两位小数，四舍五入
+double roundToTwoDecimals(double value)
+{
+    if (!std::isfinite(value)) {
+        return 0.0;
+    }
+
+    return std::round(value * 100.0) / 100.0;
+}
+
+// 用于展示的数字字符串：统一小数点后两位
+QString formatDoubleText(double value, const QString& fallback = "0.00")
+{
+    if (!std::isfinite(value)) {
+        return fallback;
+    }
+
+    return QString::number(value, 'f', 2);
+}
+
+// JSON 值转展示字符串：如果是数字，保留两位小数；否则保留原文本
+QString jsonValueToDisplayText(const QJsonValue& value, const QString& fallback)
+{
+    if (value.isUndefined() || value.isNull()) {
+        return fallback;
+    }
+
+    if (value.isDouble()) {
+        return formatDoubleText(value.toDouble(), fallback);
+    }
+
+    const QString text = value.toVariant().toString();
+    return text.isEmpty() ? fallback : text;
+}
 
 QVariantList toVariantDoubleMatrix(const QVector<QVector<double>>& matrix)
 {
@@ -26,7 +65,7 @@ QVariantList toVariantDoubleMatrix(const QVector<QVector<double>>& matrix)
         QVariantList cols;
         cols.reserve(row.size());
         for (double v : row) {
-            cols.append(v);
+            cols.append(roundToTwoDecimals(v));
         }
         rows.append(cols);
     }
@@ -63,27 +102,12 @@ QVector<QVector<int>> makeIntMatrix(int rows, int cols, int value = 0)
 
 } // namespace
 
-// 把“绝对时间戳(Unix ms)”转成 时:分:秒
 inline QString epochMsToHmsText(qint64 ms)
 {
     if (ms <= 0) {
         return "-";
     }
     return QDateTime::fromMSecsSinceEpoch(ms).toLocalTime().toString("HH:mm:ss");
-}
-
-// 把“时长毫秒”转成 时:分:秒（四舍五入到秒）
-inline QString durationMsToHmsText(qint64 ms)
-{
-    qint64 totalSeconds = (qAbs(ms) + 500) / 1000;
-    const qint64 hours = totalSeconds / 3600;
-    const qint64 minutes = (totalSeconds % 3600) / 60;
-    const qint64 seconds = totalSeconds % 60;
-
-    return QString("%1:%2:%3")
-        .arg(hours, 2, 10, QChar('0'))
-        .arg(minutes, 2, 10, QChar('0'))
-        .arg(seconds, 2, 10, QChar('0'));
 }
 
 SummaryController::SummaryController(QObject* parent)
@@ -179,8 +203,14 @@ void SummaryController::setMinStudentsForIbiMatrix(int value)
     m_minStudentsForIbiMatrix = value;
     emit minStudentsForIbiMatrixChanged();
 
-    // 阈值变化后，立即按当前历史数据重新计算一次
-    recomputeIbiMetrics(latestObservedIbiEndTs());
+    const qint64 latestTs = latestObservedIbiEndTs();
+    const int readyCount = countEligibleStudentsForRef(latestTs);
+
+    if (readyCount >= m_minStudentsForIbiMatrix) {
+        recomputeIbiMetrics(latestTs);
+    } else {
+        resetIbiMetrics();
+    }
 }
 
 QVariantList SummaryController::plvMatrix() const
@@ -206,6 +236,17 @@ void SummaryController::reset()
 
     m_ibiFrameHistory.clear();
 
+    resetIbiMetrics();
+
+    emit physioDataChanged();
+    emit emotionDataChanged();
+    emit cognitionDataChanged();
+
+    qDebug() << "SummaryController reset done.";
+}
+
+void SummaryController::resetIbiMetrics()
+{
     m_groupSync = 0.0;
     m_lagSpread = 0.0;
     m_participation = 0.0;
@@ -215,12 +256,7 @@ void SummaryController::reset()
     m_laggedPlvMatrix = toVariantDoubleMatrix(makeDoubleMatrix(kTotalStudents, kTotalStudents, 0.0));
     m_lagMatrix = toVariantIntMatrix(makeIntMatrix(kTotalStudents, kTotalStudents, 0));
 
-    emit physioDataChanged();
-    emit emotionDataChanged();
-    emit cognitionDataChanged();
     emit ibiMetricsChanged();
-
-    qDebug() << "SummaryController reset done.";
 }
 
 void SummaryController::initDefaultPhysioData()
@@ -231,12 +267,12 @@ void SummaryController::initDefaultPhysioData()
         m_physioData.append(QVariantMap{
             {"studentId", QString("1000%1").arg(i)},
             {"name", QString("Student %1").arg(i)},
-            {"respiration", "0"},
-            {"heartRate", "0"},
-            {"sbp", "0"},
-            {"dbp", "0"},
-            {"systolic", "0"},
-            {"diastolic", "0"}
+            {"respiration", "0.00"},
+            {"heartRate", "0.00"},
+            {"sbp", "0.00"},
+            {"dbp", "0.00"},
+            {"systolic", "0.00"},
+            {"diastolic", "0.00"}
         });
     }
 }
@@ -262,7 +298,6 @@ void SummaryController::initDefaultCognitionData()
         m_cognitionData.append(QVariantMap{
             {"studentId", QString("1000%1").arg(i)},
             {"name", QString("Student %1").arg(i)},
-            {"stress", "-"},
             {"fatigue", "-"}
         });
     }
@@ -329,12 +364,7 @@ QString SummaryController::studentNameOf(const QString& studentId) const
 
 QString SummaryController::jsonValueToString(const QJsonValue& value, const QString& fallback) const
 {
-    if (value.isUndefined() || value.isNull()) {
-        return fallback;
-    }
-
-    const QString text = value.toVariant().toString();
-    return text.isEmpty() ? fallback : text;
+    return jsonValueToDisplayText(value, fallback);
 }
 
 QVector<double> SummaryController::parseDoubleArray(const QJsonValue& value) const
@@ -823,15 +853,19 @@ bool SummaryController::findNearestFrameForRef(
     bool found = false;
     qint64 bestRawDiffMs = std::numeric_limits<qint64>::max();
 
+    const qint64 refSec = refEndTs / 1000;
+
     for (const auto& frame : history) {
         if (!isFrameValidForSync(frame)) {
             continue;
         }
 
-        const qint64 rawDiffMs = qAbs(frame.ibiWindowEndTs - refEndTs);
-        if (rawDiffMs > kIbiAlignToleranceMs) {
+        const qint64 frameSec = frame.ibiWindowEndTs / 1000;
+        if (frameSec != refSec) {
             continue;
         }
+
+        const qint64 rawDiffMs = qAbs(frame.ibiWindowEndTs - refEndTs);
 
         if (!found || rawDiffMs < bestRawDiffMs) {
             bestRawDiffMs = rawDiffMs;
@@ -865,6 +899,24 @@ qint64 SummaryController::latestObservedIbiEndTs() const
     }
 
     return latestTs;
+}
+
+int SummaryController::countEligibleStudentsForRef(qint64 refEndTs) const
+{
+    if (refEndTs <= 0) {
+        return 0;
+    }
+
+    int count = 0;
+
+    for (auto it = m_ibiFrameHistory.constBegin(); it != m_ibiFrameHistory.constEnd(); ++it) {
+        IbiFrame picked;
+        if (findNearestFrameForRef(it.value(), refEndTs, picked)) {
+            ++count;
+        }
+    }
+
+    return count;
 }
 
 void SummaryController::updateIbiFrame(const QJsonObject& obj)
@@ -933,11 +985,11 @@ void SummaryController::recomputeIbiMetrics(qint64 targetRefEndTs)
 
     QList<IbiFrame> valid;
 
-    qDebug() << "================ IBI BATCH DEBUG ================";
-    qDebug() << "[IBI BATCH]"
-             << "targetRefTime =" << epochMsToHmsText(targetRefEndTs)
-             << "tolerance =" << durationMsToHmsText(kIbiAlignToleranceMs)
-             << "globalLatestTime =" << epochMsToHmsText(latestObservedIbiEndTs());
+    // qDebug() << "================ IBI BATCH DEBUG ================";
+    // qDebug() << "[IBI BATCH]"
+    //          << "targetRefTime =" << epochMsToHmsText(targetRefEndTs)
+    //          << "alignMode = same_second"
+    //          << "globalLatestTime =" << epochMsToHmsText(latestObservedIbiEndTs());
 
     for (auto it = m_ibiFrameHistory.constBegin(); it != m_ibiFrameHistory.constEnd(); ++it) {
         const QString studentId = it.key();
@@ -946,37 +998,22 @@ void SummaryController::recomputeIbiMetrics(qint64 targetRefEndTs)
         IbiFrame picked;
         if (findNearestFrameForRef(history, targetRefEndTs, picked)) {
             valid.push_back(picked);
-
-            qDebug() << "[IBI PICK]"
-                     << "student =" << studentId
-                     << "pickedEndTime =" << epochMsToHmsText(picked.ibiWindowEndTs)
-                     << "pickedStartTime =" << epochMsToHmsText(picked.ibiWindowStartTs)
-                     << "refEndTime =" << epochMsToHmsText(targetRefEndTs)
-                     << "diff =" << durationMsToHmsText(qAbs(picked.ibiWindowEndTs - targetRefEndTs))
-                     << "ibiValidCount =" << picked.ibiValidCount
-                     << "isHumanPresent =" << picked.isHumanPresent
-                     << "ibiSize =" << picked.ibi30sMs.size();
         } else {
             const qint64 latestValidTs = latestValidTsFromHistory(history);
-            if (latestValidTs > 0) {
-                qDebug() << "[IBI PICK MISS]"
-                         << "student =" << studentId
-                         << "latestValidTime =" << epochMsToHmsText(latestValidTs)
-                         << "refEndTime =" << epochMsToHmsText(targetRefEndTs)
-                         << "diffToRef =" << durationMsToHmsText(qAbs(latestValidTs - targetRefEndTs))
-                         << "reason = no_frame_within_tolerance";
-            } else {
-                qDebug() << "[IBI PICK MISS]"
-                         << "student =" << studentId
-                         << "reason = no_valid_frame";
-            }
+            Q_UNUSED(studentId);
+            Q_UNUSED(latestValidTs);
         }
     }
 
     m_validStudentCount = valid.size();
-    m_participation = static_cast<double>(m_validStudentCount) / static_cast<double>(kTotalStudents);
 
-    if (m_validStudentCount < 2) {
+    const int participationBase = qMax(1, m_minStudentsForIbiMatrix);
+    m_participation = roundToTwoDecimals(qMin(
+        1.0,
+        static_cast<double>(m_validStudentCount) / static_cast<double>(participationBase)
+    ));
+
+    if (m_validStudentCount < m_minStudentsForIbiMatrix) {
         m_groupSync = 0.0;
         m_lagSpread = 0.0;
         m_plvMatrix = toVariantDoubleMatrix(densePlv);
@@ -984,40 +1021,11 @@ void SummaryController::recomputeIbiMetrics(qint64 targetRefEndTs)
         m_lagMatrix = toVariantIntMatrix(denseLag);
 
         emit ibiMetricsChanged();
-
-        qDebug() << "[IBI RESULT]"
-                 << "valid =" << m_validStudentCount
-                 << "participation =" << m_participation
-                 << "groupSync =" << m_groupSync
-                 << "lagSpread =" << m_lagSpread
-                 << "refEndTime =" << epochMsToHmsText(targetRefEndTs);
-        qDebug() << "=================================================";
         return;
     }
 
-    // 标量指标保持原逻辑：只要有效人数 >= 2 就计算
-    m_groupSync = computeGroupSync(valid);
-    m_lagSpread = computeLagSpread(valid, kDefaultLag);
-
-    // 只有当有效人数达到阈值时，才计算 IBI 的几个矩阵
-    if (m_validStudentCount < m_minStudentsForIbiMatrix) {
-        m_plvMatrix = toVariantDoubleMatrix(densePlv);
-        m_laggedPlvMatrix = toVariantDoubleMatrix(denseLaggedPlv);
-        m_lagMatrix = toVariantIntMatrix(denseLag);
-
-        emit ibiMetricsChanged();
-
-        qDebug() << "[IBI RESULT]"
-                 << "valid =" << m_validStudentCount
-                 << "participation =" << m_participation
-                 << "groupSync =" << m_groupSync
-                 << "lagSpread =" << m_lagSpread
-                 << "matrixSkipped = true"
-                 << "minStudentsForIbiMatrix =" << m_minStudentsForIbiMatrix
-                 << "refEndTime =" << epochMsToHmsText(targetRefEndTs);
-        qDebug() << "=================================================";
-        return;
-    }
+    m_groupSync = roundToTwoDecimals(computeGroupSync(valid));
+    m_lagSpread = roundToTwoDecimals(computeLagSpread(valid, kDefaultLag));
 
     const QVector<QVector<double>> smallPlv = computePlvMatrix(valid);
 
@@ -1061,14 +1069,6 @@ void SummaryController::recomputeIbiMetrics(qint64 targetRefEndTs)
     m_lagMatrix = toVariantIntMatrix(denseLag);
 
     emit ibiMetricsChanged();
-
-    qDebug() << "[IBI RESULT]"
-             << "valid =" << m_validStudentCount
-             << "participation =" << m_participation
-             << "groupSync =" << m_groupSync
-             << "lagSpread =" << m_lagSpread
-             << "refEndTime =" << epochMsToHmsText(targetRefEndTs);
-    qDebug() << "=================================================";
 }
 
 void SummaryController::onSummaryReceived(const QJsonObject& obj)
@@ -1100,12 +1100,12 @@ void SummaryController::onSummaryReceived(const QJsonObject& obj)
         } else {
             physioRow["studentId"] = studentId;
             physioRow["name"] = studentNameOf(studentId);
-            physioRow["respiration"] = "0";
-            physioRow["heartRate"] = "0";
-            physioRow["sbp"] = "0";
-            physioRow["dbp"] = "0";
-            physioRow["systolic"] = "0";
-            physioRow["diastolic"] = "0";
+            physioRow["respiration"] = "0.00";
+            physioRow["heartRate"] = "0.00";
+            physioRow["sbp"] = "0.00";
+            physioRow["dbp"] = "0.00";
+            physioRow["systolic"] = "0.00";
+            physioRow["diastolic"] = "0.00";
         }
 
         if (obj.contains("respiratory_rate")) {
@@ -1188,11 +1188,11 @@ void SummaryController::onSummaryReceived(const QJsonObject& obj)
         }
 
         emit emotionDataChanged();
-        qDebug() << "SummaryController emotion updated:" << emotionRow;
+        // qDebug() << "SummaryController emotion updated:" << emotionRow;
     }
 
-    // 3. 认知数据
-    if (dataType == "rppg" || isMmwave || obj.contains("stress_state") || obj.contains("fatigue_state")) {
+    // 3. 认知数据：只保留 fatigue
+    if (obj.contains("fatigue_state")) {
         int cidx = findCognitionIndex(studentId);
 
         QVariantMap cognitionRow;
@@ -1201,23 +1201,13 @@ void SummaryController::onSummaryReceived(const QJsonObject& obj)
         } else {
             cognitionRow["studentId"] = studentId;
             cognitionRow["name"] = studentNameOf(studentId);
-            cognitionRow["stress"] = "-";
             cognitionRow["fatigue"] = "-";
         }
 
-        if (obj.contains("stress_state")) {
-            cognitionRow["stress"] = jsonValueToString(
-                obj.value("stress_state"),
-                cognitionRow.value("stress").toString()
-            );
-        }
-
-        if (obj.contains("fatigue_state")) {
-            cognitionRow["fatigue"] = jsonValueToString(
-                obj.value("fatigue_state"),
-                cognitionRow.value("fatigue").toString()
-            );
-        }
+        cognitionRow["fatigue"] = jsonValueToString(
+            obj.value("fatigue_state"),
+            cognitionRow.value("fatigue").toString()
+        );
 
         if (cidx >= 0) {
             m_cognitionData[cidx] = cognitionRow;
@@ -1228,7 +1218,7 @@ void SummaryController::onSummaryReceived(const QJsonObject& obj)
         emit cognitionDataChanged();
     }
 
-    // 4. IBI 群体指标：按最新文档方案
+    // 4. IBI 群体指标：先人数达到阈值，再要求秒对齐，才触发计算
     if (isMmwave &&
         obj.contains("ibi_30s_ms") &&
         obj.contains("ibi_valid_count") &&
@@ -1240,6 +1230,12 @@ void SummaryController::onSummaryReceived(const QJsonObject& obj)
         const qint64 targetRefEndTs =
             static_cast<qint64>(obj.value("ibi_window_end_timestamp").toDouble());
 
-        recomputeIbiMetrics(targetRefEndTs);
+        const int readyCount = countEligibleStudentsForRef(targetRefEndTs);
+
+        if (readyCount >= m_minStudentsForIbiMatrix) {
+            recomputeIbiMetrics(targetRefEndTs);
+        } else {
+            resetIbiMetrics();
+        }
     }
 }

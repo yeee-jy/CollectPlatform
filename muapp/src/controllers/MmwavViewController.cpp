@@ -118,8 +118,8 @@ void MmwavViewWorker::pushData(const QJsonObject& data, const QString& studentId
         const int srcIndex = qMin(frameCount - 1, static_cast<int>(i * step));
         const qint64 timestamp = startTimestamp + static_cast<qint64>(srcIndex) * dtMs;
 
-        const qreal heartPoint = sampleAt(heartWave, srcIndex) * HEART_GAIN;
-        const qreal breathPoint = sampleAt(breathWave, srcIndex) * BREATH_GAIN;
+        const qreal heartPoint = sampleAt(heartWave, srcIndex);
+        const qreal breathPoint = sampleAt(breathWave, srcIndex);
 
         m_queue.enqueue(MmwavViewFrame(
             timestamp,

@@ -31,8 +31,8 @@ Item {
             Layout.fillHeight: true
 
             titleText: root.currentRespiratoryRate > 0
-                ? qsTr("mmWav 呼吸波形  %1 次/分").arg(Number(root.currentRespiratoryRate).toFixed(1))
-                : qsTr("mmWav 呼吸波形")
+                ? qsTr("mmWave 呼吸波形  %1 次/分").arg(Number(root.currentRespiratoryRate).toFixed(1))
+                : qsTr("mmWave 呼吸波形")
             lineColor: "green"
             yLabelFormat: "%.3f"
         }
@@ -43,9 +43,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            titleText: root.currentHeartRate > 0
-                ? qsTr("mmWav 心搏波形  %1 BPM").arg(Number(root.currentHeartRate).toFixed(1))
-                : qsTr("mmWav 心搏波形")
+            titleText: qsTr("mmWave 心率波形")
             lineColor: "darkmagenta"
             yLabelFormat: "%.3f"
         }
