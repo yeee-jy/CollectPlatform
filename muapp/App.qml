@@ -44,7 +44,7 @@ HusWindow {
             anchors.topMargin: -5
             anchors.bottom: settingButton.top
             showToolTip: compactMode === HusMenu.Mode_Compact
-            defaultSelectedKey: ["realtime"]
+            defaultSelectedKeys: ["realtime"]
             initModel: app.getNavMenuModel()
 
             onClickMenu: (deep, key, keyPath, data) => {
@@ -81,7 +81,8 @@ HusWindow {
             isCompact: navMenu.compactMode === HusMenu.Mode_Compact
 
             onClicked: {
-                navMenu.clearSelectedMenu()
+                // HusMenu 没有 clearSelectedMenu()，置空 selectedKey 以取消当前选中项
+                navMenu.selectedKey = ""
                 app.loadPage("ui/Pages/SettingPage.qml")
             }
         }
